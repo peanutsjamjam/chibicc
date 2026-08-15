@@ -246,9 +246,16 @@ void add_type(Node *node) {
     return;
   case ND_BITNOT:
   case ND_SHL:
-  case ND_SHR:
-    node->ty = node->lhs->ty;
+  case ND_SHR: {
+    // [C11 6.5.3.3p4] The integer promotions are performed on the operand of
+    // ~ and the result has the promoted type. [C11 6.5.7p3] The same holds
+    // for a shift, whose result type is that of the promoted left operand --
+    // the right operand does not take part.
+    Type *ty = get_common_type(ty_int, node->lhs->ty);
+    node->lhs = new_cast(node->lhs, ty);
+    node->ty = ty;
     return;
+  }
   case ND_VAR:
   case ND_VLA_PTR:
     node->ty = node->var->ty;
