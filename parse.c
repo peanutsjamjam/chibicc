@@ -1153,10 +1153,18 @@ static void array_initializer2(Token **rest, Token *tok, Initializer *init, int 
 }
 
 // struct-initializer1 = "{" initializer ("," initializer)* ","? "}"
+// An unnamed bit-field is not initialized ([C11 6.7.9p9]), so an
+// initializer list steps over it rather than spending an element on it.
+static Member *skip_unnamed_bitfield(Member *mem) {
+  while (mem && mem->is_bitfield && !mem->name)
+    mem = mem->next;
+  return mem;
+}
+
 static void struct_initializer1(Token **rest, Token *tok, Initializer *init) {
   tok = skip(tok, "{");
 
-  Member *mem = init->ty->members;
+  Member *mem = skip_unnamed_bitfield(init->ty->members);
   bool first = true;
 
   while (!consume_end(rest, tok)) {
@@ -1167,13 +1175,13 @@ static void struct_initializer1(Token **rest, Token *tok, Initializer *init) {
     if (equal(tok, ".")) {
       mem = struct_designator(&tok, tok, init->ty);
       designation(&tok, tok, init->children[mem->idx]);
-      mem = mem->next;
+      mem = skip_unnamed_bitfield(mem->next);
       continue;
     }
 
     if (mem) {
       initializer2(&tok, tok, init->children[mem->idx]);
-      mem = mem->next;
+      mem = skip_unnamed_bitfield(mem->next);
     } else {
       tok = skip_excess_element(tok);
     }
@@ -1184,7 +1192,8 @@ static void struct_initializer1(Token **rest, Token *tok, Initializer *init) {
 static void struct_initializer2(Token **rest, Token *tok, Initializer *init, Member *mem) {
   bool first = true;
 
-  for (; mem && !is_end(tok); mem = mem->next) {
+  for (mem = skip_unnamed_bitfield(mem); mem && !is_end(tok);
+       mem = skip_unnamed_bitfield(mem->next)) {
     Token *start = tok;
 
     if (!first)
