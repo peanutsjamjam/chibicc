@@ -1231,23 +1231,51 @@ static void gen_stmt(Node *node) {
     println("%s:", node->brk_label);
     return;
   }
-  case ND_SWITCH:
+  case ND_SWITCH: {
     gen_expr(node->cond);
 
-    for (Node *n = node->case_next; n; n = n->case_next) {
-      char *ax = (node->cond->ty->size == 8) ? "%rax" : "%eax";
-      char *di = (node->cond->ty->size == 8) ? "%rdi" : "%edi";
+    bool is64 = node->cond->ty->size == 8;
+    char *ax = is64 ? "%rax" : "%eax";
+    char *di = is64 ? "%rdi" : "%edi";
 
-      if (n->begin == n->end) {
-        println("  cmp $%ld, %s", n->begin, ax);
+    for (Node *n = node->case_next; n; n = n->case_next) {
+      // A case label is converted to the type of the controlling
+      // expression, so a value that does not fit is truncated rather
+      // than compared at full width.
+      int64_t begin = is64 ? n->begin : (int32_t)n->begin;
+      int64_t end = is64 ? n->end : (int32_t)n->end;
+
+      if (begin == end) {
+        // cmp takes at most a 32-bit sign-extended immediate, so a
+        // wider value has to be materialized in a register first.
+        if (begin == (int32_t)begin) {
+          println("  cmp $%" PRId64 ", %s", begin, ax);
+        } else {
+          println("  movabs $%" PRId64 ", %%rdi", begin);
+          println("  cmp %%rdi, %s", ax);
+        }
         println("  je %s", n->label);
         continue;
       }
 
       // [GNU] Case ranges
       println("  mov %s, %s", ax, di);
-      println("  sub $%ld, %s", n->begin, di);
-      println("  cmp $%ld, %s", n->end - n->begin, di);
+
+      if (begin == (int32_t)begin) {
+        println("  sub $%" PRId64 ", %s", begin, di);
+      } else {
+        println("  movabs $%" PRId64 ", %%r10", begin);
+        println("  sub %%r10, %s", di);
+      }
+
+      int64_t range = end - begin;
+      if (range == (int32_t)range) {
+        println("  cmp $%" PRId64 ", %s", range, di);
+      } else {
+        println("  movabs $%" PRId64 ", %%r10", range);
+        println("  cmp %%r10, %s", di);
+      }
+
       println("  jbe %s", n->label);
     }
 
@@ -1258,6 +1286,7 @@ static void gen_stmt(Node *node) {
     gen_stmt(node->then);
     println("%s:", node->brk_label);
     return;
+  }
   case ND_CASE:
     println("%s:", node->label);
     gen_stmt(node->lhs);
