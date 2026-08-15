@@ -1478,6 +1478,11 @@ write_gvar_data(Relocation *cur, Initializer *init, Type *ty, char *buf, int off
   uint64_t val = eval2(init->expr, &label);
 
   if (!label) {
+    // An initializer is converted to the type of the object. For every other
+    // integer type that is the truncation write_buf() already does, but
+    // [C11 6.3.1.2] makes conversion to _Bool a comparison against zero.
+    if (ty->kind == TY_BOOL)
+      val = val != 0;
     write_buf(buf + offset, val, ty->size);
     return cur;
   }
@@ -1908,6 +1913,10 @@ static int64_t eval2(Node *node, char ***label) {
   case ND_CAST: {
     int64_t val = eval2(node->lhs, label);
     if (is_integer(node->ty)) {
+      // [C11 6.3.1.2] Converting to _Bool gives 0 or 1, not the low byte.
+      if (node->ty->kind == TY_BOOL)
+        return val != 0;
+
       switch (node->ty->size) {
       case 1: return node->ty->is_unsigned ? (uint8_t)val : (int8_t)val;
       case 2: return node->ty->is_unsigned ? (uint16_t)val : (int16_t)val;
