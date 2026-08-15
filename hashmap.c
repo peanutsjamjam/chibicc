@@ -83,6 +83,12 @@ static HashEntry *get_or_insert_entry(HashMap *map, char *key, int keylen) {
 
   uint64_t hash = fnv_hash(key, keylen);
 
+  // We cannot insert into the first tombstone we find, because the key
+  // may already be stored further along the probe sequence. Remember the
+  // tombstone and keep probing; we may reuse it only once an empty bucket
+  // proves that the key is absent.
+  HashEntry *tomb = NULL;
+
   for (int i = 0; i < map->capacity; i++) {
     HashEntry *ent = &map->buckets[(hash + i) % map->capacity];
 
@@ -90,15 +96,18 @@ static HashEntry *get_or_insert_entry(HashMap *map, char *key, int keylen) {
       return ent;
 
     if (ent->key == TOMBSTONE) {
-      ent->key = key;
-      ent->keylen = keylen;
-      return ent;
+      if (!tomb)
+        tomb = ent;
+      continue;
     }
 
     if (ent->key == NULL) {
+      if (tomb)
+        ent = tomb;   // `used` already counts the tombstone's bucket
+      else
+        map->used++;
       ent->key = key;
       ent->keylen = keylen;
-      map->used++;
       return ent;
     }
   }
