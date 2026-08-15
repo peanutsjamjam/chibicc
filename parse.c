@@ -1845,6 +1845,33 @@ static int64_t eval(Node *node) {
   return eval2(node, NULL);
 }
 
+// Constant expressions are folded in int64_t, so a result whose type is
+// narrower has to be put back into the range of that type. Unsigned
+// arithmetic wraps ([C11 6.2.5p9]), and a 4-byte unsigned value left as a
+// negative int64_t would go on to shift and compare as a negative number.
+static int64_t wrap(int64_t val, Type *ty) {
+  if (!is_integer(ty))
+    return val;
+
+  // [C11 6.3.1.2] Converting to _Bool gives 0 or 1, not the low byte.
+  if (ty->kind == TY_BOOL)
+    return val != 0;
+
+  switch (ty->size) {
+  case 1: return ty->is_unsigned ? (uint8_t)val : (int8_t)val;
+  case 2: return ty->is_unsigned ? (uint16_t)val : (int16_t)val;
+  case 4:
+    // Not a ternary. The usual arithmetic conversions would give the whole
+    // expression the type uint32_t -- which, unlike uint8_t and uint16_t,
+    // does not fit in an int -- and widen the signed arm back to int64_t
+    // without its sign.
+    if (ty->is_unsigned)
+      return (uint32_t)val;
+    return (int32_t)val;
+  }
+  return val;
+}
+
 // Evaluate a given node as a constant expression.
 //
 // A constant expression is either just a number or ptr+n where ptr
@@ -1859,33 +1886,36 @@ static int64_t eval2(Node *node, char ***label) {
 
   switch (node->kind) {
   case ND_ADD:
-    return eval2(node->lhs, label) + eval(node->rhs);
+    return wrap(eval2(node->lhs, label) + eval(node->rhs), node->ty);
   case ND_SUB:
-    return eval2(node->lhs, label) - eval(node->rhs);
+    return wrap(eval2(node->lhs, label) - eval(node->rhs), node->ty);
   case ND_MUL:
-    return eval(node->lhs) * eval(node->rhs);
+    return wrap(eval(node->lhs) * eval(node->rhs), node->ty);
   case ND_DIV:
     if (node->ty->is_unsigned)
-      return (uint64_t)eval(node->lhs) / eval(node->rhs);
-    return eval(node->lhs) / eval(node->rhs);
+      return wrap((uint64_t)eval(node->lhs) / eval(node->rhs), node->ty);
+    return wrap(eval(node->lhs) / eval(node->rhs), node->ty);
   case ND_NEG:
-    return -eval(node->lhs);
+    return wrap(-eval(node->lhs), node->ty);
   case ND_MOD:
     if (node->ty->is_unsigned)
-      return (uint64_t)eval(node->lhs) % eval(node->rhs);
-    return eval(node->lhs) % eval(node->rhs);
+      return wrap((uint64_t)eval(node->lhs) % eval(node->rhs), node->ty);
+    return wrap(eval(node->lhs) % eval(node->rhs), node->ty);
   case ND_BITAND:
-    return eval(node->lhs) & eval(node->rhs);
+    return wrap(eval(node->lhs) & eval(node->rhs), node->ty);
   case ND_BITOR:
-    return eval(node->lhs) | eval(node->rhs);
+    return wrap(eval(node->lhs) | eval(node->rhs), node->ty);
   case ND_BITXOR:
-    return eval(node->lhs) ^ eval(node->rhs);
+    return wrap(eval(node->lhs) ^ eval(node->rhs), node->ty);
   case ND_SHL:
-    return eval(node->lhs) << eval(node->rhs);
+    return wrap(eval(node->lhs) << eval(node->rhs), node->ty);
   case ND_SHR:
-    if (node->ty->is_unsigned && node->ty->size == 8)
-      return (uint64_t)eval(node->lhs) >> eval(node->rhs);
-    return eval(node->lhs) >> eval(node->rhs);
+    // The left operand has already been wrapped to its own type, so an
+    // unsigned one is nonnegative here and >> is the logical shift it
+    // should be.
+    if (node->ty->is_unsigned)
+      return wrap((uint64_t)eval(node->lhs) >> eval(node->rhs), node->ty);
+    return wrap(eval(node->lhs) >> eval(node->rhs), node->ty);
   case ND_EQ:
     return eval(node->lhs) == eval(node->rhs);
   case ND_NE:
@@ -1905,33 +1935,13 @@ static int64_t eval2(Node *node, char ***label) {
   case ND_NOT:
     return !eval(node->lhs);
   case ND_BITNOT:
-    return ~eval(node->lhs);
+    return wrap(~eval(node->lhs), node->ty);
   case ND_LOGAND:
     return eval(node->lhs) && eval(node->rhs);
   case ND_LOGOR:
     return eval(node->lhs) || eval(node->rhs);
-  case ND_CAST: {
-    int64_t val = eval2(node->lhs, label);
-    if (is_integer(node->ty)) {
-      // [C11 6.3.1.2] Converting to _Bool gives 0 or 1, not the low byte.
-      if (node->ty->kind == TY_BOOL)
-        return val != 0;
-
-      switch (node->ty->size) {
-      case 1: return node->ty->is_unsigned ? (uint8_t)val : (int8_t)val;
-      case 2: return node->ty->is_unsigned ? (uint16_t)val : (int16_t)val;
-      case 4:
-        // Not a ternary. The usual arithmetic conversions would give the
-        // whole expression the type uint32_t -- which, unlike uint8_t and
-        // uint16_t, does not fit in an int -- and widen the signed arm back
-        // to int64_t without its sign.
-        if (node->ty->is_unsigned)
-          return (uint32_t)val;
-        return (int32_t)val;
-      }
-    }
-    return val;
-  }
+  case ND_CAST:
+    return wrap(eval2(node->lhs, label), node->ty);
   case ND_ADDR:
     return eval_rval(node->lhs, label);
   case ND_LABEL_VAL:
