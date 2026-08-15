@@ -2745,8 +2745,9 @@ static Member *get_struct_member(Type *ty, Token *tok) {
       continue;
     }
 
-    // Regular struct member
-    if (mem->name->len == tok->len &&
+    // Regular struct member. An unnamed bitfield has no name and cannot be
+    // referred to, so skip it.
+    if (mem->name && mem->name->len == tok->len &&
         !strncmp(mem->name->loc, tok->loc, tok->len))
       return mem;
   }
