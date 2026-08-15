@@ -503,7 +503,9 @@ Token *tokenize(File *file) {
     // Skip line comments.
     if (startswith(p, "//")) {
       p += 2;
-      while (*p != '\n')
+      // Not every buffer we tokenize ends in a newline: -D takes its
+      // value straight from argv, so stop at the NUL as well.
+      while (*p && *p != '\n')
         p++;
       has_space = true;
       continue;
