@@ -56,6 +56,12 @@ int align_to(int n, int align) {
   return (n + align - 1) / align * align;
 }
 
+// Most x86-64 instructions take at most a 32-bit sign-extended immediate.
+// A value that does not fit has to be materialized in a register first.
+static bool fits_imm32(uint64_t val) {
+  return val == (uint64_t)(int64_t)(int32_t)val;
+}
+
 static char *reg_dx(int sz) {
   switch (sz) {
   case 1: return "%dl";
@@ -784,16 +790,17 @@ static void gen_expr(Node *node) {
       // If the lhs is a bitfield, we need to read the current value
       // from memory and merge it with a new value.
       Member *mem = node->lhs->member;
-      long mask = (1L << mem->bit_width) - 1;
+      uint64_t mask = bitfield_mask(mem->bit_width);
+      uint64_t inv = ~(mask << mem->bit_offset);
 
       println("  mov %%rax, %%rdi");
 
       // and takes at most a 32-bit sign-extended immediate, so a wider
       // mask has to be materialized in a register first.
-      if (mask == (int32_t)mask) {
-        println("  and $%ld, %%rdi", mask);
+      if (fits_imm32(mask)) {
+        println("  and $%d, %%rdi", (int32_t)mask);
       } else {
-        println("  movabs $%ld, %%r9", mask);
+        println("  movabs $0x%" PRIx64 ", %%r9", mask);
         println("  and %%r9, %%rdi");
       }
       println("  shl $%d, %%rdi", mem->bit_offset);
@@ -801,11 +808,10 @@ static void gen_expr(Node *node) {
       println("  mov (%%rsp), %%rax");
       load(mem->ty);
 
-      long inv = ~(mask << mem->bit_offset);
-      if (inv == (int32_t)inv) {
-        println("  mov $%ld, %%r9", inv);
+      if (fits_imm32(inv)) {
+        println("  mov $%d, %%r9", (int32_t)inv);
       } else {
-        println("  movabs $%ld, %%r9", inv);
+        println("  movabs $0x%" PRIx64 ", %%r9", inv);
       }
       println("  and %%r9, %%rax");
       println("  or %%rdi, %%rax");

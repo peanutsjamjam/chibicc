@@ -40,6 +40,17 @@ bool is_numeric(Type *ty) {
   return is_integer(ty) || is_flonum(ty);
 }
 
+// Returns a mask whose low `width` bits are set.
+//
+// A bit-field may be as wide as its type, so `width` can be 64, but
+// 1L << 64 is undefined and 1L << 63 already overflows a signed long.
+// So the arithmetic is unsigned and the full width is handled separately.
+uint64_t bitfield_mask(int width) {
+  if (width == 64)
+    return (uint64_t)-1;
+  return ((uint64_t)1 << width) - 1;
+}
+
 bool is_compatible(Type *t1, Type *t2) {
   if (t1 == t2)
     return true;
