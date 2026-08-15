@@ -1911,7 +1911,14 @@ static int64_t eval2(Node *node, char ***label) {
       switch (node->ty->size) {
       case 1: return node->ty->is_unsigned ? (uint8_t)val : (int8_t)val;
       case 2: return node->ty->is_unsigned ? (uint16_t)val : (int16_t)val;
-      case 4: return node->ty->is_unsigned ? (uint32_t)val : (int32_t)val;
+      case 4:
+        // Not a ternary. The usual arithmetic conversions would give the
+        // whole expression the type uint32_t -- which, unlike uint8_t and
+        // uint16_t, does not fit in an int -- and widen the signed arm back
+        // to int64_t without its sign.
+        if (node->ty->is_unsigned)
+          return (uint32_t)val;
+        return (int32_t)val;
       }
     }
     return val;
