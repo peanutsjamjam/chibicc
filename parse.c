@@ -2576,7 +2576,27 @@ static void struct_members(Token **rest, Token *tok, Type *ty) {
 
       if (consume(&tok, tok, ":")) {
         mem->is_bitfield = true;
+
+        Token *width_tok = tok;
         mem->bit_width = const_expr(&tok, tok);
+
+        // [C11 6.7.2.1p5] A bit-field must have an integer type. Anything
+        // else silently produced nonsense: the read-modify-write in codegen
+        // masks an integer register while the value lives in an SSE one.
+        if (!is_integer(mem->ty))
+          error_tok(width_tok, "bit-field has non-integer type");
+
+        // [C11 6.7.2.1p4] The width must be nonnegative and must not exceed
+        // the width of an object of the declared type. _Bool holds one bit
+        // even though it occupies a byte.
+        int max_width = (mem->ty->kind == TY_BOOL) ? 1 : mem->ty->size * 8;
+
+        if (mem->bit_width < 0)
+          error_tok(width_tok, "negative width in bit-field");
+        if (mem->bit_width == 0 && mem->name)
+          error_tok(width_tok, "zero width for a named bit-field");
+        if (mem->bit_width > max_width)
+          error_tok(width_tok, "width of bit-field exceeds its type");
       }
 
       cur = cur->next = mem;
