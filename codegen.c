@@ -784,15 +784,29 @@ static void gen_expr(Node *node) {
       // If the lhs is a bitfield, we need to read the current value
       // from memory and merge it with a new value.
       Member *mem = node->lhs->member;
+      long mask = (1L << mem->bit_width) - 1;
+
       println("  mov %%rax, %%rdi");
-      println("  and $%ld, %%rdi", (1L << mem->bit_width) - 1);
+
+      // and takes at most a 32-bit sign-extended immediate, so a wider
+      // mask has to be materialized in a register first.
+      if (mask == (int32_t)mask) {
+        println("  and $%ld, %%rdi", mask);
+      } else {
+        println("  movabs $%ld, %%r9", mask);
+        println("  and %%r9, %%rdi");
+      }
       println("  shl $%d, %%rdi", mem->bit_offset);
 
       println("  mov (%%rsp), %%rax");
       load(mem->ty);
 
-      long mask = ((1L << mem->bit_width) - 1) << mem->bit_offset;
-      println("  mov $%ld, %%r9", ~mask);
+      long inv = ~(mask << mem->bit_offset);
+      if (inv == (int32_t)inv) {
+        println("  mov $%ld, %%r9", inv);
+      } else {
+        println("  movabs $%ld, %%r9", inv);
+      }
       println("  and %%r9, %%rax");
       println("  or %%rdi, %%rax");
       store(node->ty);
