@@ -196,7 +196,9 @@ static int read_escaped_char(char **new_pos, char *p) {
     if (!isxdigit(*p))
       error_at(p, "invalid hex escape sequence");
 
-    int c = 0;
+    // Accumulate in an unsigned type: a hex escape may have arbitrarily
+    // many digits, and overflowing a signed int would be undefined.
+    unsigned int c = 0;
     for (; isxdigit(*p); p++)
       c = (c << 4) + from_hex(*p);
     *new_pos = p;
