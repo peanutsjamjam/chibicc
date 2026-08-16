@@ -1244,6 +1244,18 @@ static void initializer2(Token **rest, Token *tok, Initializer *init) {
     return;
   }
 
+  // [C11 6.7.9p14] An array of character type may be initialized by a string
+  // literal "optionally enclosed in braces". The element type has to be
+  // checked, or `char x[2][4] = {"abc", "def"}` would be mistaken for one
+  // long string: there the element type is an array, not a character.
+  if (init->ty->kind == TY_ARRAY && is_integer(init->ty->base) &&
+      equal(tok, "{") && tok->next->kind == TK_STR) {
+    string_initializer(&tok, tok->next, init);
+    if (!consume_end(rest, tok))
+      error_tok(tok, "excess elements in char array initializer");
+    return;
+  }
+
   if (init->ty->kind == TY_ARRAY) {
     if (equal(tok, "{"))
       array_initializer1(rest, tok, init);
