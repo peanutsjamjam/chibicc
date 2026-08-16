@@ -981,6 +981,18 @@ static Token *preprocess2(Token *tok) {
     if (equal(tok, "error"))
       error_tok(tok, "error");
 
+    // [GNU] #warning is #error that does not stop the compilation. It is
+    // standard in C23, and glibc's <features.h> uses it, so it is reachable
+    // from ordinary code. As with #error the message itself is the rest of
+    // the line, which the diagnostic quotes.
+    if (equal(tok, "warning")) {
+      warn_tok(tok, "warning");
+      do {
+        tok = tok->next;
+      } while (!tok->at_bol);
+      continue;
+    }
+
     // `#`-only line is legal. It's called a null directive.
     if (tok->at_bol)
       continue;
