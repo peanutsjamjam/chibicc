@@ -135,6 +135,8 @@ struct Obj {
 
   // Local variable
   int offset;
+  bool is_overaligned; // needs more alignment than %rbp guarantees; `offset`
+                       // is then relative to Obj.overalign_ptr, not %rbp
 
   // Global variable or function
   bool is_function;
@@ -155,6 +157,14 @@ struct Obj {
   Obj *va_area;
   Obj *alloca_bottom;
   int stack_size;
+
+  // Locals that need more than 16-byte alignment cannot sit at a fixed
+  // offset from %rbp, which the ABI only aligns to 16. They share one
+  // region whose base is rounded at run time. All three are 0 if the
+  // function has no such local.
+  int overalign;     // the alignment the region is rounded to
+  int overalign_raw; // %rbp-offset of the top of the unrounded space
+  int overalign_ptr; // %rbp-offset of the slot holding the rounded base
 
   // Static inline function
   bool is_live;

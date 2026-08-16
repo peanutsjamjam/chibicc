@@ -95,6 +95,14 @@ static void gen_addr(Node *node) {
 
     // Local variable
     if (node->var->is_local) {
+      // An over-aligned local lives in the region set up in the prologue,
+      // so its address is the rounded base plus its offset within it.
+      if (node->var->is_overaligned) {
+        println("  mov %d(%%rbp), %%rax", current_fn->overalign_ptr);
+        println("  add $%d, %%rax", node->var->offset);
+        return;
+      }
+
       println("  lea %d(%%rbp), %%rax", node->var->offset);
       return;
     }
@@ -1403,9 +1411,36 @@ static void assign_lvar_offsets(Obj *prog) {
       top += var->ty->size;
     }
 
+    // A local that needs more than 16-byte alignment cannot be placed at a
+    // fixed offset from %rbp: a `call` leaves %rsp at 8 mod 16 and `push
+    // %rbp` brings it back to 0 mod 16, so %rbp is 16-byte aligned and no
+    // more. Such locals go into a region of their own instead, whose base is
+    // rounded at run time and kept in a hidden pointer. Offsets within the
+    // region are laid out exactly as they would have been, so the distance
+    // between two of them does not change.
+    //
+    // A parameter never lands here. Alignment above 16 only comes from a
+    // struct or union, whose size is a multiple of its alignment and so
+    // exceeds 16 too, which means it is passed on the stack and already has
+    // an offset from the loop above.
+    int overalign_size = 0;
+
+    for (Obj *var = fn->locals; var; var = var->next) {
+      if (var->offset || var->align <= 16)
+        continue;
+
+      if (fn->overalign < var->align)
+        fn->overalign = var->align;
+
+      overalign_size += var->ty->size;
+      overalign_size = align_to(overalign_size, var->align);
+      var->offset = -overalign_size;
+      var->is_overaligned = true;
+    }
+
     // Assign offsets to pass-by-register parameters and local variables.
     for (Obj *var = fn->locals; var; var = var->next) {
-      if (var->offset)
+      if (var->offset || var->is_overaligned)
         continue;
 
       // AMD64 System V ABI has a special alignment rule for an array of
@@ -1418,6 +1453,19 @@ static void assign_lvar_offsets(Obj *prog) {
       bottom += var->ty->size;
       bottom = align_to(bottom, align);
       var->offset = -bottom;
+    }
+
+    if (fn->overalign) {
+      // Reserve the region. The base is rounded *down* from a 16-byte
+      // aligned address, which can lose up to overalign-16 bytes, so the
+      // space set aside is that much larger than the region itself.
+      bottom = align_to(bottom, 16);
+      fn->overalign_raw = -bottom;
+      bottom += overalign_size + fn->overalign;
+
+      bottom += 8;
+      bottom = align_to(bottom, 8);
+      fn->overalign_ptr = -bottom;
     }
 
     fn->stack_size = align_to(bottom, 16);
@@ -1541,6 +1589,14 @@ static void emit_text(Obj *prog) {
     println("  mov %%rsp, %%rbp");
     println("  sub $%d, %%rsp", fn->stack_size);
     println("  mov %%rsp, %d(%%rbp)", fn->alloca_bottom->offset);
+
+    // Round the over-aligned region's base down and remember it. %r10 is
+    // caller-saved and carries no argument, so it is free here.
+    if (fn->overalign) {
+      println("  lea %d(%%rbp), %%r10", fn->overalign_raw);
+      println("  and $-%d, %%r10", fn->overalign);
+      println("  mov %%r10, %d(%%rbp)", fn->overalign_ptr);
+    }
 
     // Save arg registers if function is variadic
     if (fn->va_area) {
