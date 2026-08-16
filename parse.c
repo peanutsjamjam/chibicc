@@ -160,6 +160,29 @@ static int align_down(int n, int align) {
   return align_to(n - align + 1, align);
 }
 
+// Read the constant expression of an _Alignas or of an
+// __attribute__((aligned(N))).
+//
+// [C11 6.7.5p3] The expression has to evaluate to a valid alignment, which
+// means a power of two. Zero is the one exception: "An alignment
+// specification of zero has no effect", and chibicc treats 0 as "not
+// specified" already, so it needs no special handling here.
+//
+// The upper bound is gcc's. chibicc keeps an alignment in an int and
+// multiplies it into frame offsets, so an unbounded value would silently
+// truncate and, short of that, ask for a stack frame no machine has.
+static int alignment(Token **rest, Token *tok) {
+  Token *start = tok;
+  int64_t val = const_expr(rest, tok);
+
+  if (val < 0 || (val & (val - 1)))
+    error_tok(start, "alignment must be a power of two, or zero");
+  if (val > (1 << 28))
+    error_tok(start, "alignment is larger than the maximum of %d", 1 << 28);
+
+  return val;
+}
+
 static void enter_scope(void) {
   Scope *sc = calloc(1, sizeof(Scope));
   sc->next = scope;
@@ -452,7 +475,7 @@ static Type *declspec(Token **rest, Token *tok, VarAttr *attr) {
       if (is_typename(tok))
         attr->align = typename(&tok, tok)->align;
       else
-        attr->align = const_expr(&tok, tok);
+        attr->align = alignment(&tok, tok);
       tok = skip(tok, ")");
       continue;
     }
@@ -2686,7 +2709,7 @@ static Token *attribute_list(Token *tok, Type *ty) {
 
       if (consume(&tok, tok, "aligned")) {
         tok = skip(tok, "(");
-        ty->align = const_expr(&tok, tok);
+        ty->align = alignment(&tok, tok);
         tok = skip(tok, ")");
         continue;
       }
